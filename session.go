@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
@@ -551,16 +552,39 @@ func contentTexts(raw json.RawMessage) []string {
 	return texts
 }
 
+// maxLineBytes caps a single transcript line; longer lines are skipped.
+const maxLineBytes = 2 * 1024 * 1024
+
 // scan parses JSONL lines from r, ignoring anything malformed or oversized.
+// An oversized line (a pasted image, a huge tool result) is discarded without
+// buffering it, and scanning carries on with the next line. bufio.Scanner
+// can't do this: it stops for good at the first line over its limit.
 func scan(r io.Reader, fn func(transcriptLine)) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-	for sc.Scan() {
-		var l transcriptLine
-		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
-			continue
+	br := bufio.NewReaderSize(r, 64*1024)
+	var line []byte
+	skipping := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if !skipping {
+			if len(line)+len(bytes.TrimRight(chunk, "\r\n")) > maxLineBytes {
+				skipping, line = true, line[:0]
+			} else {
+				line = append(line, chunk...)
+			}
 		}
-		fn(l)
+		if err == bufio.ErrBufferFull {
+			continue // same line, more to come
+		}
+		if !skipping && len(line) > 0 {
+			var l transcriptLine
+			if json.Unmarshal(line, &l) == nil {
+				fn(l)
+			}
+		}
+		line, skipping = line[:0], false
+		if err != nil {
+			return
+		}
 	}
 }
 

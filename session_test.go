@@ -99,3 +99,13 @@ func TestAbbreviatePath(t *testing.T) {
 		}
 	}
 }
+
+func TestScanSkipsOversizedLine(t *testing.T) {
+	huge := `{"type":"user","message":{"role":"user","content":"` + strings.Repeat("x", maxLineBytes) + `"}}`
+	input := `{"type":"user","slug":"before"}` + "\n" + huge + "\n" + `{"type":"user","slug":"after"}` + "\n" + `{"type":"user","slug":"last"}`
+	var slugs []string
+	scan(strings.NewReader(input), func(l transcriptLine) { slugs = append(slugs, l.Slug) })
+	if strings.Join(slugs, ",") != "before,after,last" {
+		t.Fatalf("got %v, want lines on both sides of the oversized one", slugs)
+	}
+}
